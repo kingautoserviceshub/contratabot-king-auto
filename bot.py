@@ -23,6 +23,8 @@ PANEL_CHANNEL_ID = 1584271622762795171
 
 ARCHIVO_CONFIG = "config.json"
 
+TIEMPO_BORRADO = 120  # 2 minutos
+
 ROLES_AUTORIZADOS_INICIALES = [
     1218704309181481071,
     1218706015298519051,
@@ -117,9 +119,31 @@ def tiene_permiso(interaction):
 
 
 # =====================================================
-# RESPUESTAS PRIVADAS
-# NO SE BORRAN AUTOMÁTICAMENTE
+# BORRADO AUTOMÁTICO DE RESPUESTAS PRIVADAS
 # =====================================================
+
+async def borrar_respuesta_privada_despues(mensaje):
+
+    await asyncio.sleep(TIEMPO_BORRADO)
+
+    try:
+
+        await mensaje.delete()
+
+        print("Respuesta privada eliminada automáticamente.")
+
+    except discord.NotFound:
+
+        print("La respuesta privada ya no existe.")
+
+    except discord.Forbidden:
+
+        print("Discord no permitió eliminar la respuesta privada.")
+
+    except discord.HTTPException as error:
+
+        print(f"Error eliminando respuesta privada: {error}")
+
 
 async def responder_privado(
     interaction,
@@ -129,25 +153,34 @@ async def responder_privado(
 
     try:
 
-        if interaction.response.is_done():
+        # Si todavía no respondió, diferimos la interacción.
+        # Esto permite enviar después un mensaje privado independiente.
 
-            await interaction.followup.send(
-                content=contenido,
-                embed=embed,
+        if not interaction.response.is_done():
+
+            await interaction.response.defer(
                 ephemeral=True
             )
 
-        else:
+        # Enviamos un mensaje privado independiente.
+        # wait=True permite obtener la referencia exacta del mensaje.
 
-            await interaction.response.send_message(
-                content=contenido,
-                embed=embed,
-                ephemeral=True
-            )
+        mensaje = await interaction.followup.send(
+            content=contenido,
+            embed=embed,
+            ephemeral=True,
+            wait=True
+        )
+
+        # Programamos el borrado únicamente de ese mensaje privado.
+
+        asyncio.create_task(
+            borrar_respuesta_privada_despues(mensaje)
+        )
 
     except discord.HTTPException as error:
 
-        print(f"Error enviando respuesta: {error}")
+        print(f"Error enviando respuesta privada: {error}")
 
 
 # =====================================================
@@ -230,12 +263,8 @@ def obtener_mensaje(resultado):
 
     detalle = resultado.get("resultado")
 
-    # Mensaje de alta, baja, modificación o reincorporación
-
     if isinstance(detalle, str):
         return detalle
-
-    # Datos de un empleado consultado
 
     if isinstance(detalle, dict):
 
@@ -252,8 +281,6 @@ def obtener_mensaje(resultado):
         mensaje = "\n".join(lineas)
 
         return mensaje[:1900]
-
-    # Listado de empleados activos
 
     if isinstance(detalle, list):
 
@@ -317,16 +344,16 @@ async def responder_google(interaction, datos):
             and resultado.get("ok") is False
         ):
 
-            await interaction.followup.send(
-                f"❌ {mensaje}",
-                ephemeral=True
+            await responder_privado(
+                interaction,
+                f"❌ {mensaje}"
             )
 
         else:
 
-            await interaction.followup.send(
-                f"✅ {mensaje}",
-                ephemeral=True
+            await responder_privado(
+                interaction,
+                f"✅ {mensaje}"
             )
 
     except Exception as error:
@@ -335,14 +362,18 @@ async def responder_google(interaction, datos):
 
         try:
 
-            await interaction.followup.send(
+            await responder_privado(
+                interaction,
                 "❌ No se pudo completar la operación. "
-                "Revisá los registros de Railway.",
-                ephemeral=True
+                "Revisá los registros de Railway."
             )
 
-        except discord.HTTPException:
-            pass
+        except Exception as error_respuesta:
+
+            print(
+                f"Error enviando respuesta de operación: "
+                f"{error_respuesta}"
+            )
 
 
 # =====================================================
@@ -804,9 +835,9 @@ async def panel(interaction):
 
             print(f"Error buscando canal: {error}")
 
-            await interaction.followup.send(
-                "❌ No pude encontrar el canal del panel.",
-                ephemeral=True
+            await responder_privado(
+                interaction,
+                "❌ No pude encontrar el canal del panel."
             )
 
             return
@@ -864,19 +895,19 @@ async def panel(interaction):
 
             texto = "✅ El panel fue publicado correctamente."
 
-        await interaction.followup.send(
-            texto,
-            ephemeral=True
+        await responder_privado(
+            interaction,
+            texto
         )
 
     except Exception as error:
 
         print(f"Error publicando panel: {error}")
 
-        await interaction.followup.send(
+        await responder_privado(
+            interaction,
             "❌ No se pudo publicar el panel. "
-            "Revisá los permisos del bot en el canal.",
-            ephemeral=True
+            "Revisá los permisos del bot en el canal."
         )
 
 
