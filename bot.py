@@ -19,6 +19,9 @@ GOOGLE_SCRIPT_SECRET = os.getenv("GOOGLE_SCRIPT_SECRET")
 
 CONFIG_FILE = "config.json"
 
+GUILD_ID = 1218702131650105465
+GUILD = discord.Object(id=GUILD_ID)
+
 
 def cargar_configuracion():
     try:
@@ -526,7 +529,7 @@ bot.tree.add_command(empleado)
 
 
 # ==================================================
-# INICIO DEL BOT
+# INICIO Y SINCRONIZACIÓN
 # ==================================================
 
 @bot.event
@@ -536,14 +539,25 @@ async def on_ready():
 
     try:
 
-        await bot.tree.sync()
+        # Copiar los comandos registrados al servidor elegido
+        bot.tree.copy_global_to(guild=GUILD)
 
-        print("Comandos sincronizados correctamente.")
+        # Sincronizar los comandos directamente en ese servidor
+        comandos = await bot.tree.sync(guild=GUILD)
+
+        print(
+            f"Comandos sincronizados correctamente en King Auto Service: "
+            f"{len(comandos)} comandos."
+        )
 
     except Exception as error:
 
         print(f"Error al sincronizar comandos: {error}")
 
+
+# ==================================================
+# EJECUCIÓN
+# ==================================================
 
 if __name__ == "__main__":
 
