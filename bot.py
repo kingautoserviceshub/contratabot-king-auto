@@ -3,7 +3,6 @@ import os
 import json
 import asyncio
 import urllib.request
-import urllib.error
 
 import discord
 from discord import app_commands
@@ -26,6 +25,8 @@ GUILD = discord.Object(id=GUILD_ID)
 ARCHIVO_CONFIG = "config.json"
 
 ROLES_AUTORIZADOS = []
+
+TIEMPO_BORRADO = 120
 
 
 # ==================================================
@@ -96,7 +97,8 @@ async def verificar_permiso(interaction):
 
         await interaction.response.send_message(
             "No tenés permisos para utilizar esta función.",
-            ephemeral=True
+            ephemeral=True,
+            delete_after=TIEMPO_BORRADO
         )
 
         return False
@@ -111,7 +113,9 @@ async def verificar_permiso(interaction):
 def enviar_a_google(datos):
 
     if not GOOGLE_SCRIPT_URL or not GOOGLE_SCRIPT_SECRET:
-        raise Exception("Falta configurar la conexión con Google Sheets.")
+        raise Exception(
+            "Falta configurar la conexión con Google Sheets."
+        )
 
     datos["secret"] = GOOGLE_SCRIPT_SECRET
 
@@ -127,11 +131,13 @@ def enviar_a_google(datos):
     )
 
     with urllib.request.urlopen(solicitud, timeout=30) as respuesta:
+
         resultado = json.loads(
             respuesta.read().decode("utf-8")
         )
 
     if not resultado.get("ok"):
+
         raise Exception(
             resultado.get("error", "Error desconocido de Google Sheets.")
         )
@@ -146,6 +152,10 @@ async def ejecutar_google(datos):
         datos
     )
 
+
+# ==================================================
+# RESPUESTAS DE OPERACIONES
+# ==================================================
 
 async def responder_google(
     interaction,
@@ -187,6 +197,7 @@ async def responder_google(
                 valor = resultado.get(campo)
 
                 if valor:
+
                     embed.add_field(
                         name=campo,
                         value=str(valor),
@@ -195,7 +206,8 @@ async def responder_google(
 
             await interaction.followup.send(
                 embed=embed,
-                ephemeral=True
+                ephemeral=True,
+                delete_after=TIEMPO_BORRADO
             )
 
         elif isinstance(resultado, list):
@@ -204,7 +216,8 @@ async def responder_google(
 
                 await interaction.followup.send(
                     "No hay empleados registrados.",
-                    ephemeral=True
+                    ephemeral=True,
+                    delete_after=TIEMPO_BORRADO
                 )
 
                 return
@@ -234,27 +247,33 @@ async def responder_google(
 
                 embed.add_field(
                     name=nombre,
-                    value=f"**Hash:** {hash_lista}\n**Teléfono:** {telefono}",
+                    value=(
+                        f"**Hash:** {hash_lista}\n"
+                        f"**Teléfono:** {telefono}"
+                    ),
                     inline=False
                 )
 
             await interaction.followup.send(
                 embed=embed,
-                ephemeral=True
+                ephemeral=True,
+                delete_after=TIEMPO_BORRADO
             )
 
         else:
 
             await interaction.followup.send(
                 str(resultado),
-                ephemeral=True
+                ephemeral=True,
+                delete_after=TIEMPO_BORRADO
             )
 
     except Exception as error:
 
         await interaction.followup.send(
             f"No se pudo completar la operación.\n**Detalle:** {error}",
-            ephemeral=True
+            ephemeral=True,
+            delete_after=TIEMPO_BORRADO
         )
 
 
@@ -408,7 +427,10 @@ class BajaModal(discord.ui.Modal, title="Dar de baja"):
 # MODAL: REINCORPORAR
 # ==================================================
 
-class ReincorporarModal(discord.ui.Modal, title="Reincorporar empleado"):
+class ReincorporarModal(
+    discord.ui.Modal,
+    title="Reincorporar empleado"
+):
 
     hash_empleado = discord.ui.TextInput(
         label="Hash del empleado",
@@ -565,14 +587,16 @@ class ConfigurarRolesModal(
 
             await interaction.response.send_message(
                 "Los roles autorizados fueron actualizados correctamente.",
-                ephemeral=True
+                ephemeral=True,
+                delete_after=TIEMPO_BORRADO
             )
 
         except ValueError:
 
             await interaction.response.send_message(
                 "Hay un ID inválido. Revisá que todos sean números.",
-                ephemeral=True
+                ephemeral=True,
+                delete_after=TIEMPO_BORRADO
             )
 
 
@@ -588,19 +612,25 @@ class ConfigurarRolesModal(
 async def panel(interaction: discord.Interaction):
 
     if not interaction.user.guild_permissions.administrator:
+
         await interaction.response.send_message(
             "Solo los administradores pueden publicar el panel.",
-            ephemeral=True
+            ephemeral=True,
+            delete_after=TIEMPO_BORRADO
         )
+
         return
 
     canal = bot.get_channel(PANEL_CHANNEL_ID)
 
     if canal is None:
+
         await interaction.response.send_message(
             "No pude encontrar el canal de gestión de empleados.",
-            ephemeral=True
+            ephemeral=True,
+            delete_after=TIEMPO_BORRADO
         )
+
         return
 
     embed = discord.Embed(
@@ -628,7 +658,8 @@ async def panel(interaction: discord.Interaction):
 
     await interaction.response.send_message(
         "El panel fue publicado correctamente.",
-        ephemeral=True
+        ephemeral=True,
+        delete_after=TIEMPO_BORRADO
     )
 
 
@@ -644,10 +675,13 @@ async def panel(interaction: discord.Interaction):
 async def configurar_rol(interaction: discord.Interaction):
 
     if not interaction.user.guild_permissions.administrator:
+
         await interaction.response.send_message(
             "Solo los administradores pueden configurar los roles.",
-            ephemeral=True
+            ephemeral=True,
+            delete_after=TIEMPO_BORRADO
         )
+
         return
 
     await interaction.response.send_modal(
