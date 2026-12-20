@@ -28,6 +28,8 @@ ROLES_AUTORIZADOS = []
 
 TIEMPO_BORRADO = 120
 
+TITULO_PANEL = "KING AUTO SERVICE | Gestión de empleados"
+
 
 # ==================================================
 # CONFIGURACIÓN DE ROLES
@@ -73,21 +75,21 @@ bot = commands.Bot(
 
 
 # ==================================================
-# ELIMINAR MENSAJES AUTOMÁTICAMENTE
+# ELIMINAR SOLAMENTE RESPUESTAS PRIVADAS
 # ==================================================
 
-async def eliminar_mensaje_despues(mensaje):
+async def eliminar_respuesta_privada(interaction):
 
     await asyncio.sleep(TIEMPO_BORRADO)
 
     try:
-        await mensaje.delete()
+        await interaction.delete_original_response()
 
     except (discord.NotFound, discord.Forbidden):
         pass
 
     except discord.HTTPException as error:
-        print(f"Error al eliminar mensaje: {error}")
+        print(f"Error al eliminar respuesta privada: {error}")
 
 
 async def enviar_respuesta_temporal(
@@ -98,7 +100,7 @@ async def enviar_respuesta_temporal(
 
     if interaction.response.is_done():
 
-        mensaje = await interaction.edit_original_response(
+        await interaction.edit_original_response(
             content=contenido,
             embed=embed
         )
@@ -111,10 +113,8 @@ async def enviar_respuesta_temporal(
             ephemeral=True
         )
 
-        mensaje = await interaction.original_response()
-
     asyncio.create_task(
-        eliminar_mensaje_despues(mensaje)
+        eliminar_respuesta_privada(interaction)
     )
 
 
@@ -505,7 +505,6 @@ class PanelView(discord.ui.View):
 
         super().__init__(timeout=None)
 
-
     @discord.ui.button(
         label="Alta",
         emoji="➕",
@@ -519,7 +518,6 @@ class PanelView(discord.ui.View):
             return
 
         await interaction.response.send_modal(AltaModal())
-
 
     @discord.ui.button(
         label="Baja",
@@ -535,7 +533,6 @@ class PanelView(discord.ui.View):
 
         await interaction.response.send_modal(BajaModal())
 
-
     @discord.ui.button(
         label="Modificar",
         emoji="✏️",
@@ -549,7 +546,6 @@ class PanelView(discord.ui.View):
             return
 
         await interaction.response.send_modal(ModificarModal())
-
 
     @discord.ui.button(
         label="Reincorporar",
@@ -565,7 +561,6 @@ class PanelView(discord.ui.View):
 
         await interaction.response.send_modal(ReincorporarModal())
 
-
     @discord.ui.button(
         label="Consultar",
         emoji="🔎",
@@ -579,7 +574,6 @@ class PanelView(discord.ui.View):
             return
 
         await interaction.response.send_modal(ConsultarModal())
-
 
     @discord.ui.button(
         label="Listado",
@@ -646,12 +640,32 @@ class ConfigurarRolesModal(
 
 
 # ==================================================
-# COMANDO: PUBLICAR PANEL
+# BUSCAR PANEL EXISTENTE
+# ==================================================
+
+async def buscar_panel_existente(canal):
+
+    async for mensaje in canal.history(limit=100):
+
+        if mensaje.author.id != bot.user.id:
+            continue
+
+        if not mensaje.embeds:
+            continue
+
+        if mensaje.embeds[0].title == TITULO_PANEL:
+            return mensaje
+
+    return None
+
+
+# ==================================================
+# COMANDO: PUBLICAR O RECUPERAR PANEL
 # ==================================================
 
 @bot.tree.command(
     name="panel",
-    description="Publicar el panel de gestión de empleados"
+    description="Publicar o recuperar el panel de gestión de empleados"
 )
 @app_commands.guilds(GUILD)
 async def panel(interaction: discord.Interaction):
@@ -665,6 +679,8 @@ async def panel(interaction: discord.Interaction):
 
         return
 
+    await interaction.response.defer(ephemeral=True)
+
     canal = bot.get_channel(PANEL_CHANNEL_ID)
 
     if canal is None:
@@ -676,33 +692,64 @@ async def panel(interaction: discord.Interaction):
 
         return
 
-    embed = discord.Embed(
-        title="KING AUTO SERVICE | Gestión de empleados",
-        description=(
-            "Utilizá los botones para administrar el personal del taller.\n\n"
-            "➕ **Alta:** registrar un nuevo empleado.\n"
-            "➖ **Baja:** dar de baja a un empleado.\n"
-            "✏️ **Modificar:** actualizar sus datos.\n"
-            "🔄 **Reincorporar:** reincorporar a un empleado.\n"
-            "🔎 **Consultar:** buscar un empleado por Hash.\n"
-            "📋 **Listado:** consultar los empleados activos."
-        ),
-        color=discord.Color.red()
-    )
+    try:
 
-    embed.set_footer(
-        text="King Auto Service | Contratabot"
-    )
+        existente = await buscar_panel_existente(canal)
 
-    await canal.send(
-        embed=embed,
-        view=PanelView()
-    )
+        if existente:
 
-    await enviar_respuesta_temporal(
-        interaction,
-        "El panel fue publicado correctamente."
-    )
+            await existente.edit(view=PanelView())
+
+            mensaje = "El panel existente fue recuperado correctamente."
+
+        else:
+
+            embed = discord.Embed(
+                title=TITULO_PANEL,
+                description=(
+                    "Utilizá los botones para administrar el personal del taller.\n\n"
+                    "➕ **Alta:** registrar un nuevo empleado.\n"
+                    "➖ **Baja:** dar de baja a un empleado.\n"
+                    "✏️ **Modificar:** actualizar sus datos.\n"
+                    "🔄 **Reincorporar:** reincorporar a un empleado.\n"
+                    "🔎 **Consultar:** buscar un empleado por Hash.\n"
+                    "📋 **Listado:** consultar los empleados activos."
+                ),
+                color=discord.Color.red()
+            )
+
+            embed.set_footer(
+                text="King Auto Service | Contratabot"
+            )
+
+            # ESTE MENSAJE ES PERMANENTE.
+            # NO SE ENVÍA AL TEMPORIZADOR DE BORRADO.
+
+            await canal.send(
+                embed=embed,
+                view=PanelView()
+            )
+
+            mensaje = "El panel fue publicado correctamente."
+
+        await enviar_respuesta_temporal(
+            interaction,
+            mensaje
+        )
+
+    except discord.Forbidden:
+
+        await enviar_respuesta_temporal(
+            interaction,
+            "No tengo permisos para leer el historial o publicar el panel."
+        )
+
+    except Exception as error:
+
+        await enviar_respuesta_temporal(
+            interaction,
+            f"No se pudo recuperar el panel.\n**Detalle:** {error}"
+        )
 
 
 # ==================================================
@@ -745,7 +792,7 @@ async def on_ready():
 
         bot.panel_registrado = True
 
-        print("Panel de empleados registrado correctamente.")
+        print("Panel permanente registrado correctamente.")
 
     try:
 
