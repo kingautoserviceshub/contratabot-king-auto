@@ -23,17 +23,30 @@ GUILD_ID = 1218702131650105465
 GUILD = discord.Object(id=GUILD_ID)
 
 
+# ==================================================
+# CONFIGURACIÓN DE ROLES
+# ==================================================
+
 def cargar_configuracion():
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as archivo:
-            return json.load(archivo)
+            datos = json.load(archivo)
+
+            roles = datos.get("roles_autorizados", [])
+
+            # Compatibilidad con la configuración anterior
+            if not roles and datos.get("rol_autorizado"):
+                roles = [datos["rol_autorizado"]]
+
+            return {"roles_autorizados": roles}
+
     except (FileNotFoundError, json.JSONDecodeError):
-        return {"rol_autorizado": None}
+        return {"roles_autorizados": []}
 
 
 def guardar_configuracion(config):
     with open(CONFIG_FILE, "w", encoding="utf-8") as archivo:
-        json.dump(config, archivo)
+        json.dump(config, archivo, ensure_ascii=False, indent=4)
 
 
 config = cargar_configuracion()
@@ -94,16 +107,18 @@ bot = commands.Bot(
 
 def tiene_permiso(interaction):
 
+    if not interaction.guild or not isinstance(
+        interaction.user, discord.Member
+    ):
+        return False
+
     if interaction.user.guild_permissions.administrator:
         return True
 
-    rol_id = config.get("rol_autorizado")
-
-    if not rol_id:
-        return False
+    roles_autorizados = config.get("roles_autorizados", [])
 
     return any(
-        rol.id == rol_id
+        rol.id in roles_autorizados
         for rol in interaction.user.roles
     )
 
@@ -222,35 +237,110 @@ class FormularioEmpleado(discord.ui.Modal):
 
 
 # ==================================================
-# CONFIGURAR ROL AUTORIZADO
+# FORMULARIO DE ROLES AUTORIZADOS
+# ==================================================
+
+class FormularioRoles(discord.ui.Modal):
+
+    def __init__(self):
+
+        super().__init__(title="Configurar roles autorizados")
+
+        self.roles = discord.ui.TextInput(
+            label="ID de los roles separados por comas",
+            placeholder="123456789012345678, 987654321098765432",
+            required=True,
+            max_length=1000,
+            style=discord.TextStyle.paragraph
+        )
+
+        self.add_item(self.roles)
+
+    async def on_submit(self, interaction):
+
+        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message(
+                "Solo un administrador del servidor puede configurar los roles.",
+                ephemeral=True
+            )
+            return
+
+        try:
+
+            ids = [
+                int(valor.strip())
+                for valor in self.roles.value.split(",")
+                if valor.strip()
+            ]
+
+            ids = list(dict.fromkeys(ids))
+
+            if not ids:
+                raise ValueError
+
+            roles_encontrados = []
+
+            for rol_id in ids:
+
+                rol = interaction.guild.get_role(rol_id)
+
+                if rol is None:
+
+                    await interaction.response.send_message(
+                        f"No encontré el rol con ID `{rol_id}`. "
+                        "Revisá los ID e intentá nuevamente.",
+                        ephemeral=True
+                    )
+                    return
+
+                roles_encontrados.append(rol)
+
+            config["roles_autorizados"] = ids
+
+            # Eliminar la configuración antigua
+            config.pop("rol_autorizado", None)
+
+            guardar_configuracion(config)
+
+            lista = "\n".join(
+                f"• {rol.mention}"
+                for rol in roles_encontrados
+            )
+
+            await interaction.response.send_message(
+                "**Roles autorizados actualizados correctamente:**\n"
+                + lista,
+                ephemeral=True
+            )
+
+        except ValueError:
+
+            await interaction.response.send_message(
+                "Ingresá únicamente ID numéricos separados por comas.",
+                ephemeral=True
+            )
+
+
+# ==================================================
+# COMANDO CONFIGURAR ROLES
 # ==================================================
 
 @bot.tree.command(
     name="configurar_rol",
-    description="Configurar el rol autorizado para gestionar empleados."
+    description="Configurar varios roles autorizados para Contratabot."
 )
-@app_commands.describe(
-    rol="Rol que podrá utilizar Contratabot"
-)
-async def configurar_rol(
-    interaction: discord.Interaction,
-    rol: discord.Role
-):
+async def configurar_rol(interaction: discord.Interaction):
 
-    if not interaction.user.guild_permissions.administrator:
+    if not interaction.guild or not interaction.user.guild_permissions.administrator:
 
         await interaction.response.send_message(
-            "Solo un administrador puede configurar el rol.",
+            "Solo un administrador puede configurar los roles.",
             ephemeral=True
         )
         return
 
-    config["rol_autorizado"] = rol.id
-    guardar_configuracion(config)
-
-    await interaction.response.send_message(
-        f"Rol autorizado configurado: {rol.mention}",
-        ephemeral=True
+    await interaction.response.send_modal(
+        FormularioRoles()
     )
 
 
@@ -539,14 +629,14 @@ async def on_ready():
 
     try:
 
-        # Copiar los comandos registrados al servidor elegido
+        # Copiar los comandos globales al servidor
         bot.tree.copy_global_to(guild=GUILD)
 
-        # Sincronizar los comandos directamente en ese servidor
+        # Sincronizar directamente en King Auto Service
         comandos = await bot.tree.sync(guild=GUILD)
 
         print(
-            f"Comandos sincronizados correctamente en King Auto Service: "
+            "Comandos sincronizados correctamente en King Auto Service: "
             f"{len(comandos)} comandos."
         )
 
