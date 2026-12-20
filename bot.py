@@ -75,21 +75,26 @@ bot = commands.Bot(
 
 
 # ==================================================
-# ELIMINAR SOLAMENTE RESPUESTAS PRIVADAS
+# ELIMINACIÓN EXCLUSIVA DE RESPUESTAS PRIVADAS
 # ==================================================
 
-async def eliminar_respuesta_privada(interaction):
+async def eliminar_mensaje_privado(mensaje):
 
     await asyncio.sleep(TIEMPO_BORRADO)
 
     try:
-        await interaction.delete_original_response()
+
+        await mensaje.delete()
+
+        print("Respuesta privada eliminada correctamente.")
 
     except (discord.NotFound, discord.Forbidden):
+
         pass
 
     except discord.HTTPException as error:
-        print(f"Error al eliminar respuesta privada: {error}")
+
+        print(f"Error al eliminar mensaje privado: {error}")
 
 
 async def enviar_respuesta_temporal(
@@ -98,23 +103,27 @@ async def enviar_respuesta_temporal(
     embed=None
 ):
 
-    if interaction.response.is_done():
+    # Si la interacción todavía no fue respondida,
+    # la reconocemos mediante una respuesta privada.
 
-        await interaction.edit_original_response(
-            content=contenido,
-            embed=embed
-        )
+    if not interaction.response.is_done():
 
-    else:
+        await interaction.response.defer(ephemeral=True)
 
-        await interaction.response.send_message(
-            content=contenido,
-            embed=embed,
-            ephemeral=True
-        )
+    # Enviamos un mensaje privado independiente.
+    # No modificamos el mensaje original del panel.
+
+    mensaje = await interaction.followup.send(
+        content=contenido,
+        embed=embed,
+        ephemeral=True,
+        wait=True
+    )
+
+    # El temporizador recibe únicamente el mensaje privado.
 
     asyncio.create_task(
-        eliminar_respuesta_privada(interaction)
+        eliminar_mensaje_privado(mensaje)
     )
 
 
@@ -722,8 +731,8 @@ async def panel(interaction: discord.Interaction):
                 text="King Auto Service | Contratabot"
             )
 
-            # ESTE MENSAJE ES PERMANENTE.
-            # NO SE ENVÍA AL TEMPORIZADOR DE BORRADO.
+            # MENSAJE PERMANENTE DEL PANEL.
+            # NO SE PROGRAMA SU ELIMINACIÓN.
 
             await canal.send(
                 embed=embed,
