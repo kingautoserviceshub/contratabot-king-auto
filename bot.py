@@ -274,16 +274,10 @@ class AltaInicialModal(discord.ui.Modal):
             max_length=100
         )
 
-        self.nombre = discord.ui.TextInput(
-            label="Nombre",
+        self.nombre_completo = discord.ui.TextInput(
+            label="Nombre y apellido",
             required=True,
-            max_length=60
-        )
-
-        self.apellido = discord.ui.TextInput(
-            label="Apellido",
-            required=True,
-            max_length=60
+            max_length=120
         )
 
         self.telefono = discord.ui.TextInput(
@@ -299,8 +293,7 @@ class AltaInicialModal(discord.ui.Modal):
         )
 
         self.add_item(self.hash)
-        self.add_item(self.nombre)
-        self.add_item(self.apellido)
+        self.add_item(self.nombre_completo)
         self.add_item(self.telefono)
         self.add_item(self.domicilio)
 
@@ -311,8 +304,7 @@ class AltaInicialModal(discord.ui.Modal):
 
         datos = {
             "Hash": self.hash.value.strip(),
-            "Nombre": self.nombre.value.strip(),
-            "Apellido": self.apellido.value.strip(),
+            "Nombre y apellido": self.nombre_completo.value.strip(),
             "Teléfono": self.telefono.value.strip(),
             "Domicilio": self.domicilio.value.strip()
         }
@@ -454,14 +446,9 @@ class FormularioModificar(discord.ui.Modal):
 
         self.hash_empleado = hash_empleado
 
-        self.nombre = discord.ui.TextInput(
-            label="Nombre",
-            max_length=60
-        )
-
-        self.apellido = discord.ui.TextInput(
-            label="Apellido",
-            max_length=60
+        self.nombre_completo = discord.ui.TextInput(
+            label="Nombre y apellido",
+            max_length=120
         )
 
         self.telefono = discord.ui.TextInput(
@@ -479,8 +466,7 @@ class FormularioModificar(discord.ui.Modal):
             max_length=60
         )
 
-        self.add_item(self.nombre)
-        self.add_item(self.apellido)
+        self.add_item(self.nombre_completo)
         self.add_item(self.telefono)
         self.add_item(self.domicilio)
         self.add_item(self.nacionalidad)
@@ -492,8 +478,7 @@ class FormularioModificar(discord.ui.Modal):
 
         datos = {
             "Hash": self.hash_empleado,
-            "Nombre": self.nombre.value.strip(),
-            "Apellido": self.apellido.value.strip(),
+            "Nombre y apellido": self.nombre_completo.value.strip(),
             "Teléfono": self.telefono.value.strip(),
             "Domicilio": self.domicilio.value.strip(),
             "Nacionalidad": self.nacionalidad.value.strip()
@@ -695,10 +680,7 @@ async def mostrar_empleados(interaction):
         )
         return
 
-    empleados = resultado.get(
-        "resultado",
-        resultado.get("empleados", [])
-    )
+    empleados = resultado.get("resultado", [])
 
     if isinstance(empleados, dict):
         empleados = empleados.get("empleados", [])
@@ -711,7 +693,7 @@ async def mostrar_empleados(interaction):
         return
 
     lineas = [
-        f"• **{e.get('Nombre', '')} {e.get('Apellido', '')}** "
+        f"• **{e.get('Nombre y apellido', '')}** "
         f"— Hash: `{e.get('Hash', '')}`"
         for e in empleados
     ]
@@ -910,8 +892,6 @@ async def on_ready():
 
     print(f"Contratabot conectado como {bot.user}")
 
-    # Registrar botones persistentes cuando el bot ya está iniciado.
-    # Se evita registrarlos nuevamente si Discord reconecta.
     if not getattr(bot, "panel_registrado", False):
 
         bot.add_view(PanelView())
