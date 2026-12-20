@@ -22,6 +22,8 @@ CONFIG_FILE = "config.json"
 GUILD_ID = 1218702131650105465
 GUILD = discord.Object(id=GUILD_ID)
 
+CANAL_PANEL_ID = 1584271622762795171
+
 
 # ==================================================
 # CONFIGURACIÓN DE ROLES
@@ -31,10 +33,8 @@ def cargar_configuracion():
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as archivo:
             datos = json.load(archivo)
-
             roles = datos.get("roles_autorizados", [])
 
-            # Compatibilidad con la configuración anterior
             if not roles and datos.get("rol_autorizado"):
                 roles = [datos["rol_autorizado"]]
 
@@ -53,7 +53,7 @@ config = cargar_configuracion()
 
 
 # ==================================================
-# CONEXIÓN CON GOOGLE SHEETS
+# GOOGLE SHEETS
 # ==================================================
 
 def llamar_google(accion, hash_empleado=None, empleado=None, usuario=None):
@@ -84,13 +84,11 @@ def llamar_google(accion, hash_empleado=None, empleado=None, usuario=None):
 
 
 async def ejecutar_google(*args, **kwargs):
-    return await asyncio.to_thread(
-        llamar_google, *args, **kwargs
-    )
+    return await asyncio.to_thread(llamar_google, *args, **kwargs)
 
 
 # ==================================================
-# BOT
+# BOT Y PERMISOS
 # ==================================================
 
 intents = discord.Intents.default()
@@ -101,24 +99,21 @@ bot = commands.Bot(
 )
 
 
-# ==================================================
-# PERMISOS
-# ==================================================
-
 def tiene_permiso(interaction):
 
-    if not interaction.guild or not isinstance(
-        interaction.user, discord.Member
-    ):
+    if not interaction.guild:
+        return False
+
+    if not isinstance(interaction.user, discord.Member):
         return False
 
     if interaction.user.guild_permissions.administrator:
         return True
 
-    roles_autorizados = config.get("roles_autorizados", [])
+    roles = config.get("roles_autorizados", [])
 
     return any(
-        rol.id in roles_autorizados
+        rol.id in roles
         for rol in interaction.user.roles
     )
 
@@ -135,115 +130,35 @@ async def verificar_permiso(interaction):
     return True
 
 
-# ==================================================
-# FORMULARIO DE EMPLEADOS
-# ==================================================
+async def responder_google(interaction, accion, hash_empleado=None, empleado=None):
 
-class FormularioEmpleado(discord.ui.Modal):
+    await interaction.response.defer(ephemeral=True)
 
-    def __init__(self, accion, hash_empleado):
-
-        super().__init__(title="Datos del empleado")
-
-        self.accion = accion
-        self.hash_empleado = hash_empleado
-
-        self.nombre = discord.ui.TextInput(
-            label="Nombre",
-            placeholder="Ingresá el nombre",
-            max_length=60
+    try:
+        resultado = await ejecutar_google(
+            accion,
+            hash_empleado=hash_empleado,
+            empleado=empleado,
+            usuario=str(interaction.user)
         )
 
-        self.apellido = discord.ui.TextInput(
-            label="Apellido",
-            placeholder="Ingresá el apellido",
-            max_length=60
+        return resultado
+
+    except Exception as error:
+        await interaction.followup.send(
+            f"Error de conexión con Google Sheets: {error}",
+            ephemeral=True
         )
-
-        self.telefono = discord.ui.TextInput(
-            label="Teléfono",
-            placeholder="Ingresá el teléfono",
-            max_length=30
-        )
-
-        self.domicilio = discord.ui.TextInput(
-            label="Domicilio",
-            placeholder="Ingresá el domicilio",
-            max_length=100
-        )
-
-        self.nacionalidad = discord.ui.TextInput(
-            label="Nacionalidad",
-            placeholder="Ingresá la nacionalidad",
-            max_length=60
-        )
-
-        self.add_item(self.nombre)
-        self.add_item(self.apellido)
-        self.add_item(self.telefono)
-        self.add_item(self.domicilio)
-        self.add_item(self.nacionalidad)
-
-    async def on_submit(self, interaction):
-
-        if not await verificar_permiso(interaction):
-            return
-
-        empleado = {
-            "Hash": self.hash_empleado,
-            "Nombre": self.nombre.value.strip(),
-            "Apellido": self.apellido.value.strip(),
-            "Teléfono": self.telefono.value.strip(),
-            "Domicilio": self.domicilio.value.strip(),
-            "Nacionalidad": self.nacionalidad.value.strip()
-        }
-
-        await interaction.response.defer(ephemeral=True)
-
-        try:
-
-            resultado = await ejecutar_google(
-                self.accion,
-                hash_empleado=self.hash_empleado,
-                empleado=empleado,
-                usuario=str(interaction.user)
-            )
-
-            if resultado.get("ok"):
-
-                mensaje = (
-                    "Empleado registrado correctamente."
-                    if self.accion == "alta"
-                    else "Datos del empleado modificados correctamente."
-                )
-
-            else:
-                mensaje = (
-                    "No se pudo completar la operación: "
-                    + str(resultado.get("error", "Error desconocido"))
-                )
-
-            await interaction.followup.send(
-                mensaje,
-                ephemeral=True
-            )
-
-        except Exception as error:
-
-            await interaction.followup.send(
-                f"Error de conexión con Google Sheets: {error}",
-                ephemeral=True
-            )
+        return None
 
 
 # ==================================================
-# FORMULARIO DE ROLES AUTORIZADOS
+# FORMULARIO DE ROLES
 # ==================================================
 
 class FormularioRoles(discord.ui.Modal):
 
     def __init__(self):
-
         super().__init__(title="Configurar roles autorizados")
 
         self.roles = discord.ui.TextInput(
@@ -260,20 +175,17 @@ class FormularioRoles(discord.ui.Modal):
 
         if not interaction.guild or not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message(
-                "Solo un administrador del servidor puede configurar los roles.",
+                "Solo un administrador puede configurar los roles.",
                 ephemeral=True
             )
             return
 
         try:
-
-            ids = [
+            ids = list(dict.fromkeys(
                 int(valor.strip())
                 for valor in self.roles.value.split(",")
                 if valor.strip()
-            ]
-
-            ids = list(dict.fromkeys(ids))
+            ))
 
             if not ids:
                 raise ValueError
@@ -281,14 +193,11 @@ class FormularioRoles(discord.ui.Modal):
             roles_encontrados = []
 
             for rol_id in ids:
-
                 rol = interaction.guild.get_role(rol_id)
 
                 if rol is None:
-
                     await interaction.response.send_message(
-                        f"No encontré el rol con ID `{rol_id}`. "
-                        "Revisá los ID e intentá nuevamente.",
+                        f"No encontré el rol con ID `{rol_id}`.",
                         ephemeral=True
                     )
                     return
@@ -296,8 +205,6 @@ class FormularioRoles(discord.ui.Modal):
                 roles_encontrados.append(rol)
 
             config["roles_autorizados"] = ids
-
-            # Eliminar la configuración antigua
             config.pop("rol_autorizado", None)
 
             guardar_configuracion(config)
@@ -308,181 +215,142 @@ class FormularioRoles(discord.ui.Modal):
             )
 
             await interaction.response.send_message(
-                "**Roles autorizados actualizados correctamente:**\n"
-                + lista,
+                "**Roles autorizados actualizados:**\n" + lista,
                 ephemeral=True
             )
 
         except ValueError:
-
             await interaction.response.send_message(
                 "Ingresá únicamente ID numéricos separados por comas.",
                 ephemeral=True
             )
 
 
-# ==================================================
-# COMANDO CONFIGURAR ROLES
-# ==================================================
-
 @bot.tree.command(
     name="configurar_rol",
-    description="Configurar varios roles autorizados para Contratabot."
+    description="Configurar los roles autorizados."
 )
 async def configurar_rol(interaction: discord.Interaction):
 
     if not interaction.guild or not interaction.user.guild_permissions.administrator:
-
         await interaction.response.send_message(
             "Solo un administrador puede configurar los roles.",
             ephemeral=True
         )
         return
 
-    await interaction.response.send_modal(
-        FormularioRoles()
-    )
+    await interaction.response.send_modal(FormularioRoles())
 
 
 # ==================================================
-# GRUPO DE COMANDOS DE EMPLEADOS
+# ALTA: PRIMER FORMULARIO
 # ==================================================
 
-empleado = app_commands.Group(
-    name="empleado",
-    description="Gestión de empleados de King Auto Service"
-)
+class AltaInicialModal(discord.ui.Modal):
 
+    def __init__(self):
+        super().__init__(title="Alta de empleado - Datos iniciales")
 
-# ==================================================
-# ALTA
-# ==================================================
-
-@empleado.command(
-    name="alta",
-    description="Registrar un empleado nuevo."
-)
-@app_commands.describe(
-    hash_empleado="Hash único del empleado"
-)
-async def alta(
-    interaction: discord.Interaction,
-    hash_empleado: str
-):
-
-    if not await verificar_permiso(interaction):
-        return
-
-    await interaction.response.send_modal(
-        FormularioEmpleado("alta", hash_empleado.strip())
-    )
-
-
-# ==================================================
-# CONSULTAR
-# ==================================================
-
-@empleado.command(
-    name="consultar",
-    description="Consultar los datos de un empleado."
-)
-@app_commands.describe(
-    hash_empleado="Hash único del empleado"
-)
-async def consultar(
-    interaction: discord.Interaction,
-    hash_empleado: str
-):
-
-    if not await verificar_permiso(interaction):
-        return
-
-    await interaction.response.defer(ephemeral=True)
-
-    try:
-
-        resultado = await ejecutar_google(
-            "consultar",
-            hash_empleado=hash_empleado,
-            usuario=str(interaction.user)
+        self.hash = discord.ui.TextInput(
+            label="Hash del empleado",
+            required=True,
+            max_length=100
         )
 
-        texto = json.dumps(
-            resultado,
-            ensure_ascii=False,
-            indent=2
+        self.nombre = discord.ui.TextInput(
+            label="Nombre",
+            required=True,
+            max_length=60
         )
 
-        await interaction.followup.send(
-            f"**Consulta del empleado:**\n```json\n{texto[:1800]}\n```",
-            ephemeral=True
+        self.apellido = discord.ui.TextInput(
+            label="Apellido",
+            required=True,
+            max_length=60
         )
 
-    except Exception as error:
+        self.telefono = discord.ui.TextInput(
+            label="Teléfono",
+            required=True,
+            max_length=30
+        )
 
-        await interaction.followup.send(
-            f"Error: {error}",
+        self.domicilio = discord.ui.TextInput(
+            label="Domicilio",
+            required=True,
+            max_length=100
+        )
+
+        for campo in [
+            self.hash,
+            self.nombre,
+            self.apellido,
+            self.telefono,
+            self.domicilio
+        ]:
+            self.add_item(campo)
+
+    async def on_submit(self, interaction):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        datos = {
+            "Hash": self.hash.value.strip(),
+            "Nombre": self.nombre.value.strip(),
+            "Apellido": self.apellido.value.strip(),
+            "Teléfono": self.telefono.value.strip(),
+            "Domicilio": self.domicilio.value.strip()
+        }
+
+        await interaction.response.send_message(
+            "**Primer paso completado.**\n"
+            "Ahora ingresá la nacionalidad para finalizar el alta.",
+            view=CompletarAltaView(datos),
             ephemeral=True
         )
 
 
 # ==================================================
-# MODIFICAR
+# ALTA: SEGUNDO FORMULARIO
 # ==================================================
 
-@empleado.command(
-    name="modificar",
-    description="Modificar los datos de un empleado."
-)
-@app_commands.describe(
-    hash_empleado="Hash único del empleado"
-)
-async def modificar(
-    interaction: discord.Interaction,
-    hash_empleado: str
-):
+class NacionalidadModal(discord.ui.Modal):
 
-    if not await verificar_permiso(interaction):
-        return
+    def __init__(self, datos):
+        super().__init__(title="Finalizar alta de empleado")
 
-    await interaction.response.send_modal(
-        FormularioEmpleado("modificar", hash_empleado.strip())
-    )
+        self.datos = datos
 
-
-# ==================================================
-# BAJA
-# ==================================================
-
-@empleado.command(
-    name="baja",
-    description="Dar de baja a un empleado."
-)
-@app_commands.describe(
-    hash_empleado="Hash único del empleado"
-)
-async def baja(
-    interaction: discord.Interaction,
-    hash_empleado: str
-):
-
-    if not await verificar_permiso(interaction):
-        return
-
-    await interaction.response.defer(ephemeral=True)
-
-    try:
-
-        resultado = await ejecutar_google(
-            "baja",
-            hash_empleado=hash_empleado,
-            usuario=str(interaction.user)
+        self.nacionalidad = discord.ui.TextInput(
+            label="Nacionalidad",
+            required=True,
+            max_length=60
         )
+
+        self.add_item(self.nacionalidad)
+
+    async def on_submit(self, interaction):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        self.datos["Nacionalidad"] = self.nacionalidad.value.strip()
+
+        resultado = await responder_google(
+            interaction,
+            "alta",
+            hash_empleado=self.datos["Hash"],
+            empleado=self.datos
+        )
+
+        if resultado is None:
+            return
 
         mensaje = (
-            "Empleado dado de baja correctamente."
+            "Empleado registrado correctamente."
             if resultado.get("ok")
-            else f"No se pudo realizar la baja: {resultado.get('error', 'Error desconocido')}"
+            else f"No se pudo completar el alta: {resultado.get('error', 'Error desconocido')}"
         )
 
         await interaction.followup.send(
@@ -490,132 +358,491 @@ async def baja(
             ephemeral=True
         )
 
-    except Exception as error:
 
-        await interaction.followup.send(
-            f"Error: {error}",
+class CompletarAltaView(discord.ui.View):
+
+    def __init__(self, datos):
+        super().__init__(timeout=300)
+        self.datos = datos
+
+    @discord.ui.button(
+        label="Completar alta",
+        emoji="📝",
+        style=discord.ButtonStyle.success
+    )
+    async def completar(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(
+            NacionalidadModal(self.datos)
+        )
+
+
+# ==================================================
+# MODIFICAR EMPLEADO
+# ==================================================
+
+class ModificarHashModal(discord.ui.Modal):
+
+    def __init__(self):
+        super().__init__(title="Buscar empleado para modificar")
+
+        self.hash = discord.ui.TextInput(
+            label="Hash del empleado",
+            required=True,
+            max_length=100
+        )
+
+        self.add_item(self.hash)
+
+    async def on_submit(self, interaction):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_message(
+            f"Empleado identificado con Hash `{self.hash.value.strip()}`.\n"
+            "Presioná el botón para cargar sus nuevos datos.",
+            view=ModificarView(self.hash.value.strip()),
             ephemeral=True
         )
 
 
-# ==================================================
-# REINCORPORAR
-# ==================================================
+class ModificarView(discord.ui.View):
 
-@empleado.command(
-    name="reincorporar",
-    description="Reincorporar a un empleado dado de baja."
-)
-@app_commands.describe(
-    hash_empleado="Hash único del empleado"
-)
-async def reincorporar(
-    interaction: discord.Interaction,
-    hash_empleado: str
-):
+    def __init__(self, hash_empleado):
+        super().__init__(timeout=300)
+        self.hash_empleado = hash_empleado
 
-    if not await verificar_permiso(interaction):
-        return
+    @discord.ui.button(
+        label="Editar datos",
+        emoji="✏️",
+        style=discord.ButtonStyle.primary
+    )
+    async def editar(self, interaction, button):
 
-    await interaction.response.defer(ephemeral=True)
+        if not await verificar_permiso(interaction):
+            return
 
-    try:
-
-        resultado = await ejecutar_google(
-            "reincorporar",
-            hash_empleado=hash_empleado,
-            usuario=str(interaction.user)
+        await interaction.response.send_modal(
+            FormularioModificar(self.hash_empleado)
         )
+
+
+class FormularioModificar(discord.ui.Modal):
+
+    def __init__(self, hash_empleado):
+        super().__init__(title="Modificar datos del empleado")
+
+        self.hash_empleado = hash_empleado
+
+        self.nombre = discord.ui.TextInput(label="Nombre", max_length=60)
+        self.apellido = discord.ui.TextInput(label="Apellido", max_length=60)
+        self.telefono = discord.ui.TextInput(label="Teléfono", max_length=30)
+        self.domicilio = discord.ui.TextInput(label="Domicilio", max_length=100)
+        self.nacionalidad = discord.ui.TextInput(label="Nacionalidad", max_length=60)
+
+        for campo in [
+            self.nombre,
+            self.apellido,
+            self.telefono,
+            self.domicilio,
+            self.nacionalidad
+        ]:
+            self.add_item(campo)
+
+    async def on_submit(self, interaction):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        datos = {
+            "Hash": self.hash_empleado,
+            "Nombre": self.nombre.value.strip(),
+            "Apellido": self.apellido.value.strip(),
+            "Teléfono": self.telefono.value.strip(),
+            "Domicilio": self.domicilio.value.strip(),
+            "Nacionalidad": self.nacionalidad.value.strip()
+        }
+
+        resultado = await responder_google(
+            interaction,
+            "modificar",
+            hash_empleado=self.hash_empleado,
+            empleado=datos
+        )
+
+        if resultado is None:
+            return
 
         mensaje = (
-            "Empleado reincorporado correctamente."
+            "Datos del empleado modificados correctamente."
             if resultado.get("ok")
-            else f"No se pudo reincorporar: {resultado.get('error', 'Error desconocido')}"
+            else f"No se pudo modificar: {resultado.get('error', 'Error desconocido')}"
         )
+
+        await interaction.followup.send(mensaje, ephemeral=True)
+
+
+# ==================================================
+# CONSULTA, BAJA Y REINCORPORACIÓN POR HASH
+# ==================================================
+
+class HashModal(discord.ui.Modal):
+
+    def __init__(self, accion):
+        super().__init__(
+            title={
+                "consultar": "Consultar empleado",
+                "baja": "Dar de baja",
+                "reincorporar": "Reincorporar empleado"
+            }[accion]
+        )
+
+        self.accion = accion
+
+        self.hash = discord.ui.TextInput(
+            label="Hash del empleado",
+            required=True,
+            max_length=100
+        )
+
+        self.add_item(self.hash)
+
+    async def on_submit(self, interaction):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        hash_empleado = self.hash.value.strip()
+
+        if self.accion == "consultar":
+
+            resultado = await responder_google(
+                interaction,
+                "consultar",
+                hash_empleado=hash_empleado
+            )
+
+            if resultado is None:
+                return
+
+            if not resultado.get("ok"):
+                texto = str(resultado.get("error", "Empleado no encontrado."))
+            else:
+                datos = resultado.get("resultado", resultado)
+
+                if isinstance(datos, dict):
+                    texto = "\n".join(
+                        f"**{clave}:** {valor}"
+                        for clave, valor in datos.items()
+                    )
+                else:
+                    texto = str(datos)
+
+            await interaction.followup.send(
+                f"**Resultado de la consulta:**\n{texto[:1800]}",
+                ephemeral=True
+            )
+
+        else:
+
+            accion_texto = (
+                "dar de baja"
+                if self.accion == "baja"
+                else "reincorporar"
+            )
+
+            await interaction.response.send_message(
+                f"¿Confirmás que querés {accion_texto} al empleado "
+                f"con Hash `{hash_empleado}`?",
+                view=ConfirmarOperacionView(self.accion, hash_empleado),
+                ephemeral=True
+            )
+
+
+# ==================================================
+# CONFIRMAR BAJA O REINCORPORACIÓN
+# ==================================================
+
+class ConfirmarOperacionView(discord.ui.View):
+
+    def __init__(self, accion, hash_empleado):
+        super().__init__(timeout=120)
+
+        self.accion = accion
+        self.hash_empleado = hash_empleado
+
+    @discord.ui.button(
+        label="Confirmar",
+        emoji="✅",
+        style=discord.ButtonStyle.danger
+    )
+    async def confirmar(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        resultado = await responder_google(
+            interaction,
+            self.accion,
+            hash_empleado=self.hash_empleado
+        )
+
+        if resultado is None:
+            return
+
+        if resultado.get("ok"):
+            mensaje = (
+                "Empleado dado de baja correctamente."
+                if self.accion == "baja"
+                else "Empleado reincorporado correctamente."
+            )
+        else:
+            mensaje = (
+                f"No se pudo completar la operación: "
+                f"{resultado.get('error', 'Error desconocido')}"
+            )
 
         await interaction.followup.send(
             mensaje,
             ephemeral=True
         )
 
-    except Exception as error:
+        self.stop()
 
-        await interaction.followup.send(
-            f"Error: {error}",
-            ephemeral=True
+    @discord.ui.button(
+        label="Cancelar",
+        emoji="❌",
+        style=discord.ButtonStyle.secondary
+    )
+    async def cancelar(self, interaction, button):
+
+        await interaction.response.edit_message(
+            content="Operación cancelada.",
+            view=None
         )
 
+        self.stop()
+
 
 # ==================================================
-# LISTAR EMPLEADOS ACTIVOS
+# LISTAR EMPLEADOS
 # ==================================================
 
-@empleado.command(
-    name="listar",
-    description="Consultar el listado de empleados activos."
-)
-async def listar(interaction: discord.Interaction):
+async def mostrar_empleados(interaction):
 
     if not await verificar_permiso(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True)
+    resultado = await responder_google(
+        interaction,
+        "listar"
+    )
+
+    if resultado is None:
+        return
+
+    if not resultado.get("ok"):
+        await interaction.followup.send(
+            f"Error: {resultado.get('error', 'Error desconocido')}",
+            ephemeral=True
+        )
+        return
+
+    empleados = resultado.get(
+        "resultado",
+        resultado.get("empleados", [])
+    )
+
+    if isinstance(empleados, dict):
+        empleados = empleados.get("empleados", [])
+
+    if not empleados:
+        await interaction.followup.send(
+            "No hay empleados activos registrados.",
+            ephemeral=True
+        )
+        return
+
+    lineas = [
+        f"• **{e.get('Nombre', '')} {e.get('Apellido', '')}** "
+        f"— Hash: `{e.get('Hash', '')}`"
+        for e in empleados
+    ]
+
+    # Discord limita los mensajes a 2000 caracteres.
+    grupos = []
+    actual = "**Empleados activos:**\n"
+
+    for linea in lineas:
+        if len(actual) + len(linea) + 1 > 1850:
+            grupos.append(actual)
+            actual = ""
+
+        actual += linea + "\n"
+
+    if actual:
+        grupos.append(actual)
+
+    for grupo in grupos:
+        await interaction.followup.send(
+            grupo,
+            ephemeral=True
+        )
+
+
+# ==================================================
+# PANEL PERMANENTE CON BOTONES
+# ==================================================
+
+class PanelView(discord.ui.View):
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Alta",
+        emoji="🟢",
+        style=discord.ButtonStyle.success,
+        custom_id="kas_panel_alta"
+    )
+    async def alta(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(AltaInicialModal())
+
+    @discord.ui.button(
+        label="Baja",
+        emoji="🔴",
+        style=discord.ButtonStyle.danger,
+        custom_id="kas_panel_baja"
+    )
+    async def baja(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(HashModal("baja"))
+
+    @discord.ui.button(
+        label="Modificar",
+        emoji="✏️",
+        style=discord.ButtonStyle.primary,
+        custom_id="kas_panel_modificar"
+    )
+    async def modificar(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(ModificarHashModal())
+
+    @discord.ui.button(
+        label="Reincorporar",
+        emoji="♻️",
+        style=discord.ButtonStyle.success,
+        custom_id="kas_panel_reincorporar"
+    )
+    async def reincorporar(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(HashModal("reincorporar"))
+
+    @discord.ui.button(
+        label="Consultar",
+        emoji="🔎",
+        style=discord.ButtonStyle.secondary,
+        custom_id="kas_panel_consultar"
+    )
+    async def consultar(self, interaction, button):
+
+        if not await verificar_permiso(interaction):
+            return
+
+        await interaction.response.send_modal(HashModal("consultar"))
+
+    @discord.ui.button(
+        label="Listado",
+        emoji="📋",
+        style=discord.ButtonStyle.secondary,
+        custom_id="kas_panel_listado"
+    )
+    async def listado(self, interaction, button):
+
+        await mostrar_empleados(interaction)
+
+
+# ==================================================
+# PUBLICAR PANEL
+# ==================================================
+
+@bot.tree.command(
+    name="panel",
+    description="Publicar el panel de gestión de empleados."
+)
+@app_commands.guilds(GUILD)
+async def panel(interaction: discord.Interaction):
+
+    if not interaction.guild or not interaction.user.guild_permissions.administrator:
+        await interaction.response.send_message(
+            "Solo un administrador puede publicar el panel.",
+            ephemeral=True
+        )
+        return
+
+    canal = interaction.guild.get_channel(CANAL_PANEL_ID)
+
+    if canal is None:
+        await interaction.response.send_message(
+            "No encontré el canal configurado para el panel.",
+            ephemeral=True
+        )
+        return
+
+    embed = discord.Embed(
+        title="🔧 KING AUTO SERVICE",
+        description=(
+            "**Panel de gestión de empleados**\n\n"
+            "Seleccioná una de las siguientes operaciones "
+            "para administrar el personal del taller.\n\n"
+            "🟢 **Alta:** registrar un empleado nuevo.\n"
+            "🔴 **Baja:** dar de baja a un empleado.\n"
+            "✏️ **Modificar:** actualizar sus datos.\n"
+            "♻️ **Reincorporar:** recuperar un empleado.\n"
+            "🔎 **Consultar:** buscar un empleado por Hash.\n"
+            "📋 **Listado:** ver los empleados activos.\n\n"
+            "🔒 Las operaciones y los datos se muestran de forma privada."
+        ),
+        color=discord.Color.red()
+    )
+
+    embed.set_footer(
+        text="King Auto Service | Contratabot"
+    )
 
     try:
-
-        resultado = await ejecutar_google(
-            "listar",
-            usuario=str(interaction.user)
+        await canal.send(
+            embed=embed,
+            view=PanelView()
         )
 
-        if not resultado.get("ok"):
-
-            await interaction.followup.send(
-                f"Error: {resultado.get('error', 'Error desconocido')}",
-                ephemeral=True
-            )
-            return
-
-        empleados = resultado.get(
-            "resultado",
-            resultado.get("empleados", [])
-        )
-
-        if isinstance(empleados, dict):
-            empleados = empleados.get("empleados", [])
-
-        if not empleados:
-
-            await interaction.followup.send(
-                "No hay empleados activos registrados.",
-                ephemeral=True
-            )
-            return
-
-        texto = "\n".join(
-            f"• **{e.get('Nombre', '')} {e.get('Apellido', '')}** "
-            f"— Hash: `{e.get('Hash', '')}`"
-            for e in empleados
-        )
-
-        await interaction.followup.send(
-            f"**Empleados activos:**\n{texto[:1850]}",
+        await interaction.response.send_message(
+            f"Panel publicado correctamente en {canal.mention}.",
             ephemeral=True
         )
 
-    except Exception as error:
-
-        await interaction.followup.send(
-            f"Error: {error}",
+    except discord.Forbidden:
+        await interaction.response.send_message(
+            "No tengo permisos para publicar en ese canal.",
             ephemeral=True
         )
-
-
-# ==================================================
-# REGISTRO DE COMANDOS
-# ==================================================
-
-bot.tree.add_command(empleado)
 
 
 # ==================================================
@@ -628,20 +855,15 @@ async def on_ready():
     print(f"Contratabot conectado como {bot.user}")
 
     try:
-
-        # Copiar los comandos globales al servidor
         bot.tree.copy_global_to(guild=GUILD)
-
-        # Sincronizar directamente en King Auto Service
         comandos = await bot.tree.sync(guild=GUILD)
 
         print(
-            "Comandos sincronizados correctamente en King Auto Service: "
+            "Comandos sincronizados correctamente: "
             f"{len(comandos)} comandos."
         )
 
     except Exception as error:
-
         print(f"Error al sincronizar comandos: {error}")
 
 
@@ -659,5 +881,8 @@ if __name__ == "__main__":
 
     if not GOOGLE_SCRIPT_SECRET:
         raise RuntimeError("Falta configurar GOOGLE_SCRIPT_SECRET.")
+
+    # Registrar botones persistentes antes de iniciar.
+    bot.add_view(PanelView())
 
     bot.run(DISCORD_TOKEN)
