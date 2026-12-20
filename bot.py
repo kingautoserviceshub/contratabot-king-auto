@@ -73,6 +73,52 @@ bot = commands.Bot(
 
 
 # ==================================================
+# ELIMINAR MENSAJES AUTOMÁTICAMENTE
+# ==================================================
+
+async def eliminar_mensaje_despues(mensaje):
+
+    await asyncio.sleep(TIEMPO_BORRADO)
+
+    try:
+        await mensaje.delete()
+
+    except (discord.NotFound, discord.Forbidden):
+        pass
+
+    except discord.HTTPException as error:
+        print(f"Error al eliminar mensaje: {error}")
+
+
+async def enviar_respuesta_temporal(
+    interaction,
+    contenido=None,
+    embed=None
+):
+
+    if interaction.response.is_done():
+
+        mensaje = await interaction.edit_original_response(
+            content=contenido,
+            embed=embed
+        )
+
+    else:
+
+        await interaction.response.send_message(
+            content=contenido,
+            embed=embed,
+            ephemeral=True
+        )
+
+        mensaje = await interaction.original_response()
+
+    asyncio.create_task(
+        eliminar_mensaje_despues(mensaje)
+    )
+
+
+# ==================================================
 # PERMISOS
 # ==================================================
 
@@ -95,10 +141,9 @@ async def verificar_permiso(interaction):
 
     if not tiene_permiso(interaction):
 
-        await interaction.response.send_message(
-            "No tenés permisos para utilizar esta función.",
-            ephemeral=True,
-            delete_after=TIEMPO_BORRADO
+        await enviar_respuesta_temporal(
+            interaction,
+            "No tenés permisos para utilizar esta función."
         )
 
         return False
@@ -113,6 +158,7 @@ async def verificar_permiso(interaction):
 def enviar_a_google(datos):
 
     if not GOOGLE_SCRIPT_URL or not GOOGLE_SCRIPT_SECRET:
+
         raise Exception(
             "Falta configurar la conexión con Google Sheets."
         )
@@ -179,6 +225,8 @@ async def responder_google(
 
         resultado = await ejecutar_google(datos)
 
+        # CONSULTA DE UN EMPLEADO
+
         if isinstance(resultado, dict):
 
             embed = discord.Embed(
@@ -204,20 +252,20 @@ async def responder_google(
                         inline=False
                     )
 
-            await interaction.followup.send(
-                embed=embed,
-                ephemeral=True,
-                delete_after=TIEMPO_BORRADO
+            await enviar_respuesta_temporal(
+                interaction,
+                embed=embed
             )
+
+        # LISTADO DE EMPLEADOS
 
         elif isinstance(resultado, list):
 
             if not resultado:
 
-                await interaction.followup.send(
-                    "No hay empleados registrados.",
-                    ephemeral=True,
-                    delete_after=TIEMPO_BORRADO
+                await enviar_respuesta_temporal(
+                    interaction,
+                    "No hay empleados registrados."
                 )
 
                 return
@@ -254,26 +302,25 @@ async def responder_google(
                     inline=False
                 )
 
-            await interaction.followup.send(
-                embed=embed,
-                ephemeral=True,
-                delete_after=TIEMPO_BORRADO
+            await enviar_respuesta_temporal(
+                interaction,
+                embed=embed
             )
+
+        # CONFIRMACIONES DE OPERACIONES
 
         else:
 
-            await interaction.followup.send(
-                str(resultado),
-                ephemeral=True,
-                delete_after=TIEMPO_BORRADO
+            await enviar_respuesta_temporal(
+                interaction,
+                str(resultado)
             )
 
     except Exception as error:
 
-        await interaction.followup.send(
-            f"No se pudo completar la operación.\n**Detalle:** {error}",
-            ephemeral=True,
-            delete_after=TIEMPO_BORRADO
+        await enviar_respuesta_temporal(
+            interaction,
+            f"No se pudo completar la operación.\n**Detalle:** {error}"
         )
 
 
@@ -585,18 +632,16 @@ class ConfigurarRolesModal(
 
             guardar_configuracion()
 
-            await interaction.response.send_message(
-                "Los roles autorizados fueron actualizados correctamente.",
-                ephemeral=True,
-                delete_after=TIEMPO_BORRADO
+            await enviar_respuesta_temporal(
+                interaction,
+                "Los roles autorizados fueron actualizados correctamente."
             )
 
         except ValueError:
 
-            await interaction.response.send_message(
-                "Hay un ID inválido. Revisá que todos sean números.",
-                ephemeral=True,
-                delete_after=TIEMPO_BORRADO
+            await enviar_respuesta_temporal(
+                interaction,
+                "Hay un ID inválido. Revisá que todos sean números."
             )
 
 
@@ -613,10 +658,9 @@ async def panel(interaction: discord.Interaction):
 
     if not interaction.user.guild_permissions.administrator:
 
-        await interaction.response.send_message(
-            "Solo los administradores pueden publicar el panel.",
-            ephemeral=True,
-            delete_after=TIEMPO_BORRADO
+        await enviar_respuesta_temporal(
+            interaction,
+            "Solo los administradores pueden publicar el panel."
         )
 
         return
@@ -625,10 +669,9 @@ async def panel(interaction: discord.Interaction):
 
     if canal is None:
 
-        await interaction.response.send_message(
-            "No pude encontrar el canal de gestión de empleados.",
-            ephemeral=True,
-            delete_after=TIEMPO_BORRADO
+        await enviar_respuesta_temporal(
+            interaction,
+            "No pude encontrar el canal de gestión de empleados."
         )
 
         return
@@ -656,10 +699,9 @@ async def panel(interaction: discord.Interaction):
         view=PanelView()
     )
 
-    await interaction.response.send_message(
-        "El panel fue publicado correctamente.",
-        ephemeral=True,
-        delete_after=TIEMPO_BORRADO
+    await enviar_respuesta_temporal(
+        interaction,
+        "El panel fue publicado correctamente."
     )
 
 
@@ -676,10 +718,9 @@ async def configurar_rol(interaction: discord.Interaction):
 
     if not interaction.user.guild_permissions.administrator:
 
-        await interaction.response.send_message(
-            "Solo los administradores pueden configurar los roles.",
-            ephemeral=True,
-            delete_after=TIEMPO_BORRADO
+        await enviar_respuesta_temporal(
+            interaction,
+            "Solo los administradores pueden configurar los roles."
         )
 
         return
