@@ -35,15 +35,19 @@ ROLES_AUTORIZADOS_INICIALES = [
 # =====================================================
 
 def cargar_configuracion():
+
     if not os.path.exists(ARCHIVO_CONFIG):
+
         configuracion = {
             "roles_autorizados": ROLES_AUTORIZADOS_INICIALES
         }
 
         guardar_configuracion(configuracion)
+
         return configuracion
 
     try:
+
         with open(ARCHIVO_CONFIG, "r", encoding="utf-8") as archivo:
             configuracion = json.load(archivo)
 
@@ -55,6 +59,7 @@ def cargar_configuracion():
         return configuracion
 
     except Exception as error:
+
         print(f"Error leyendo configuración: {error}")
 
         return {
@@ -63,6 +68,7 @@ def cargar_configuracion():
 
 
 def guardar_configuracion(configuracion):
+
     with open(ARCHIVO_CONFIG, "w", encoding="utf-8") as archivo:
         json.dump(configuracion, archivo, indent=4)
 
@@ -88,7 +94,7 @@ GUILD = discord.Object(id=GUILD_ID)
 # PERMISOS
 # =====================================================
 
-def tiene_permiso(interaction: discord.Interaction):
+def tiene_permiso(interaction):
 
     if interaction.guild is None:
         return False
@@ -112,7 +118,7 @@ def tiene_permiso(interaction: discord.Interaction):
 
 # =====================================================
 # RESPUESTAS PRIVADAS
-# IMPORTANTE: NO SE BORRAN AUTOMÁTICAMENTE
+# NO SE BORRAN AUTOMÁTICAMENTE
 # =====================================================
 
 async def responder_privado(
@@ -204,7 +210,7 @@ async def ejecutar_google(datos):
 
 
 # =====================================================
-# PROCESAR RESPUESTAS DE GOOGLE
+# INTERPRETAR RESPUESTAS DE GOOGLE
 # =====================================================
 
 def obtener_mensaje(resultado):
@@ -212,14 +218,85 @@ def obtener_mensaje(resultado):
     if not isinstance(resultado, dict):
         return str(resultado)
 
+    if resultado.get("ok") is False:
+
+        return resultado.get(
+            "mensaje",
+            resultado.get(
+                "error",
+                "Ocurrió un error."
+            )
+        )
+
+    detalle = resultado.get("resultado")
+
+    # Mensaje de alta, baja, modificación o reincorporación
+
+    if isinstance(detalle, str):
+        return detalle
+
+    # Datos de un empleado consultado
+
+    if isinstance(detalle, dict):
+
+        lineas = ["**Información del empleado:**"]
+
+        for campo, valor in detalle.items():
+
+            if valor is not None and valor != "":
+
+                lineas.append(
+                    f"**{campo}:** {valor}"
+                )
+
+        mensaje = "\n".join(lineas)
+
+        return mensaje[:1900]
+
+    # Listado de empleados activos
+
+    if isinstance(detalle, list):
+
+        if not detalle:
+            return "No hay empleados registrados."
+
+        lineas = [
+            "**Listado de empleados activos:**",
+            ""
+        ]
+
+        for empleado in detalle:
+
+            nombre = empleado.get(
+                "Nombre y apellido",
+                "Sin nombre"
+            )
+
+            hash_empleado = empleado.get(
+                "Hash",
+                "Sin Hash"
+            )
+
+            lineas.append(
+                f"• **{nombre}** — Hash: `{hash_empleado}`"
+            )
+
+        mensaje = "\n".join(lineas)
+
+        if len(mensaje) > 1900:
+            mensaje = mensaje[:1850] + "\n\n... Listado abreviado."
+
+        return mensaje
+
     return resultado.get(
         "mensaje",
-        resultado.get(
-            "message",
-            "Operación procesada."
-        )
+        "Operación realizada correctamente."
     )
 
+
+# =====================================================
+# RESPONDER OPERACIONES DE GOOGLE
+# =====================================================
 
 async def responder_google(interaction, datos):
 
@@ -235,7 +312,10 @@ async def responder_google(interaction, datos):
 
         mensaje = obtener_mensaje(resultado)
 
-        if resultado.get("ok") is False:
+        if (
+            isinstance(resultado, dict)
+            and resultado.get("ok") is False
+        ):
 
             await interaction.followup.send(
                 f"❌ {mensaje}",
@@ -253,10 +333,16 @@ async def responder_google(interaction, datos):
 
         print(f"Error procesando operación: {error}")
 
-        await responder_privado(
-            interaction,
-            "❌ Ocurrió un error al procesar la solicitud."
-        )
+        try:
+
+            await interaction.followup.send(
+                "❌ No se pudo completar la operación. "
+                "Revisá los registros de Railway.",
+                ephemeral=True
+            )
+
+        except discord.HTTPException:
+            pass
 
 
 # =====================================================
@@ -271,6 +357,7 @@ def separar_nombre_completo(nombre_completo):
         return None, None
 
     nombre = partes[0]
+
     apellido = " ".join(partes[1:])
 
     return nombre, apellido
@@ -361,7 +448,8 @@ class BajaModal(discord.ui.Modal):
 
         self.hash = discord.ui.TextInput(
             label="Hash del empleado",
-            placeholder="Ingrese el Hash"
+            placeholder="Ingrese el Hash",
+            max_length=50
         )
 
         self.add_item(self.hash)
@@ -393,7 +481,8 @@ class ModificarModal(discord.ui.Modal):
 
         self.hash = discord.ui.TextInput(
             label="Hash del empleado",
-            placeholder="Ingrese el Hash"
+            placeholder="Ingrese el Hash",
+            max_length=50
         )
 
         self.nombre = discord.ui.TextInput(
@@ -463,7 +552,8 @@ class ReincorporarModal(discord.ui.Modal):
 
         self.hash = discord.ui.TextInput(
             label="Hash del empleado",
-            placeholder="Ingrese el Hash"
+            placeholder="Ingrese el Hash",
+            max_length=50
         )
 
         self.add_item(self.hash)
@@ -495,7 +585,8 @@ class ConsultarModal(discord.ui.Modal):
 
         self.hash = discord.ui.TextInput(
             label="Hash del empleado",
-            placeholder="Ingrese el Hash"
+            placeholder="Ingrese el Hash",
+            max_length=50
         )
 
         self.add_item(self.hash)
@@ -523,9 +614,7 @@ class PanelView(discord.ui.View):
 
         super().__init__(timeout=None)
 
-    # -----------------------------------------------
     # ALTA
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="ALTA",
@@ -534,11 +623,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_alta"
     )
 
-    async def alta(
-        self,
-        interaction,
-        button
-    ):
+    async def alta(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -553,9 +638,7 @@ class PanelView(discord.ui.View):
             AltaModal()
         )
 
-    # -----------------------------------------------
     # BAJA
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="BAJA",
@@ -564,11 +647,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_baja"
     )
 
-    async def baja(
-        self,
-        interaction,
-        button
-    ):
+    async def baja(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -583,9 +662,7 @@ class PanelView(discord.ui.View):
             BajaModal()
         )
 
-    # -----------------------------------------------
     # MODIFICAR
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="MODIFICAR",
@@ -594,11 +671,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_modificar"
     )
 
-    async def modificar(
-        self,
-        interaction,
-        button
-    ):
+    async def modificar(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -613,9 +686,7 @@ class PanelView(discord.ui.View):
             ModificarModal()
         )
 
-    # -----------------------------------------------
     # REINCORPORAR
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="REINCORPORAR",
@@ -624,11 +695,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_reincorporar"
     )
 
-    async def reincorporar(
-        self,
-        interaction,
-        button
-    ):
+    async def reincorporar(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -643,9 +710,7 @@ class PanelView(discord.ui.View):
             ReincorporarModal()
         )
 
-    # -----------------------------------------------
     # CONSULTAR
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="CONSULTAR",
@@ -654,11 +719,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_consultar"
     )
 
-    async def consultar(
-        self,
-        interaction,
-        button
-    ):
+    async def consultar(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -673,9 +734,7 @@ class PanelView(discord.ui.View):
             ConsultarModal()
         )
 
-    # -----------------------------------------------
     # LISTADO
-    # -----------------------------------------------
 
     @discord.ui.button(
         label="LISTADO",
@@ -684,11 +743,7 @@ class PanelView(discord.ui.View):
         custom_id="kas_panel_listado"
     )
 
-    async def listado(
-        self,
-        interaction,
-        button
-    ):
+    async def listado(self, interaction, button):
 
         if not tiene_permiso(interaction):
 
@@ -740,11 +795,14 @@ async def panel(interaction):
     if canal is None:
 
         try:
+
             canal = await bot.fetch_channel(
                 PANEL_CHANNEL_ID
             )
 
-        except Exception:
+        except Exception as error:
+
+            print(f"Error buscando canal: {error}")
 
             await interaction.followup.send(
                 "❌ No pude encontrar el canal del panel.",
@@ -777,9 +835,7 @@ async def panel(interaction):
 
         mensaje_existente = None
 
-        async for mensaje in canal.history(
-            limit=100
-        ):
+        async for mensaje in canal.history(limit=100):
 
             if (
                 mensaje.author == bot.user
@@ -863,16 +919,11 @@ class ConfigurarRolModal(discord.ui.Modal):
             ]
 
             if not ids:
-
-                raise ValueError(
-                    "Debe existir al menos un rol."
-                )
+                raise ValueError("Debe existir al menos un rol.")
 
             configuracion["roles_autorizados"] = ids
 
-            guardar_configuracion(
-                configuracion
-            )
+            guardar_configuracion(configuracion)
 
             await responder_privado(
                 interaction,
@@ -919,11 +970,7 @@ async def on_ready():
 
     print(f"Contratabot conectado como {bot.user}")
 
-    if not getattr(
-        bot,
-        "panel_registrado",
-        False
-    ):
+    if not getattr(bot, "panel_registrado", False):
 
         bot.add_view(
             PanelView()
@@ -945,9 +992,7 @@ async def on_ready():
 
     except Exception as error:
 
-        print(
-            f"Error sincronizando comandos: {error}"
-        )
+        print(f"Error sincronizando comandos: {error}")
 
 
 # =====================================================
