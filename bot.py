@@ -545,9 +545,17 @@ async def panel(interaction):
             if banner_anterior:
                 await banner_anterior.delete()
 
-            await canal.send(file=discord.File(BANNER_PATH, filename=BANNER_FILENAME))
+            # Publicar el banner dentro de un embed independiente.
+            # Así Discord lo limita al mismo ancho visual que el embed del panel,
+            # en lugar de mostrarlo como una imagen adjunta más ancha.
+            banner_embed = discord.Embed(color=discord.Color.from_rgb(25, 25, 25))
+            banner_embed.set_image(url=f"attachment://{BANNER_FILENAME}")
+            await canal.send(
+                embed=banner_embed,
+                file=discord.File(BANNER_PATH, filename=BANNER_FILENAME)
+            )
             await canal.send(embed=embed, view=PanelView())
-            texto = "✅ Panel actualizado: banner arriba, descripción y botones debajo."
+            texto = "✅ Panel actualizado: banner y panel con el mismo ancho visual."
         else:
             if panel_anterior:
                 await panel_anterior.edit(embed=embed, view=PanelView(), attachments=[])
