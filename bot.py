@@ -1,6 +1,5 @@
 import os
 import json
-import io
 import re
 import asyncio
 import unicodedata
@@ -25,6 +24,10 @@ EMPLOYEES_CHANNEL_ID = 1505080375251042475
 
 ARCHIVO_CONFIG = "config.json"
 TIEMPO_BORRADO = 120
+
+# Imagen del encabezado del panel (debe estar junto a bot.py en Railway)
+BANNER_FILENAME = "kas_banner.png"
+BANNER_PATH = os.path.join(os.path.dirname(__file__), BANNER_FILENAME)
 
 ROLES_AUTORIZADOS_INICIALES = [
     1218704309181481071,
@@ -175,53 +178,46 @@ def normalizar(texto):
     texto = re.sub(r"[^a-z0-9]+", " ", texto)
     return " ".join(texto.split())
 
-def extraer_candidatos_de_mensajes(mensajes):
-    """Recolecta posibles teléfonos/domicilios para revisión humana. No guarda nada."""
-    lineas = []
+def extraer_campo(texto, etiquetas):
+    # Solo captura datos explícitamente rotulados; evita adivinar.
+    etiquetas_regex = "|".join(re.escape(x) for x in etiquetas)
+    patron = re.compile(
+        rf"(?im)^\s*(?:{etiquetas_regex})\s*[:：\-]\s*(.*?)\s*$"
+    )
+    coincidencias = patron.findall(texto or "")
+    for valor in coincidencias:
+        valor = valor.strip().strip("`*_ ")
+        if valor and valor.lower() not in {"no tiene", "sin datos", "n/a", "na", "-"}:
+            return valor[:150]
+    return ""
+
+def validar_telefono(valor):
+    digitos = re.sub(r"\D", "", valor or "")
+    return valor.strip() if 8 <= len(digitos) <= 15 else ""
+
+def extraer_contacto_de_mensajes(mensajes):
+    bloques = []
     for mensaje in mensajes:
         if mensaje.content:
-            lineas.extend(mensaje.content.splitlines())
+            bloques.append(mensaje.content)
         for embed in mensaje.embeds:
             if embed.title:
-                lineas.extend(embed.title.splitlines())
+                bloques.append(embed.title)
             if embed.description:
-                lineas.extend(embed.description.splitlines())
+                bloques.append(embed.description)
             for campo in embed.fields:
-                lineas.extend([f"{campo.name}: {campo.value}"])
-
-    telefonos = []
-    domicilios = []
-    vistos_tel = set()
-    vistos_dom = set()
-
-    etiquetas_tel = re.compile(r"(?i)tel[eé]fono|celular|m[oó]vil|whatsapp|contacto")
-    etiquetas_dom = re.compile(r"(?i)domicilio|direcci[oó]n|residencia|vivo en|vive en|ubicaci[oó]n")
-    pistas_domicilio = re.compile(
-        r"(?i)(calle|av\.?|avenida|pasaje|ruta|boulevard|bulevar|barrio|manzana|mz\.?|lote|n[°ºo]?\s*\d|esquina|entre calles|piso|depto|departamento)"
+                bloques.append(f"{campo.name}: {campo.value}")
+    texto = "\n".join(bloques)
+    telefono = extraer_campo(
+        texto, ["teléfono", "telefono", "celular", "móvil", "movil", "número de teléfono", "numero de telefono"]
     )
-    patron_numero = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{6,}\d)(?!\d)")
-
-    for linea in lineas:
-        limpia = " ".join(str(linea).strip().split())
-        if not limpia:
-            continue
-        # Los teléfonos se muestran como candidatos, incluso si aparecen sin etiqueta.
-        for coincidencia in patron_numero.findall(limpia):
-            digitos = re.sub(r"\D", "", coincidencia)
-            if 8 <= len(digitos) <= 15:
-                clave = digitos
-                if clave not in vistos_tel:
-                    vistos_tel.add(clave)
-                    telefonos.append(limpia[:240])
-                break
-        # Direcciones rotuladas o líneas con indicios típicos de domicilio.
-        if etiquetas_dom.search(limpia) or pistas_domicilio.search(limpia):
-            clave = normalizar(limpia)
-            if clave and clave not in vistos_dom:
-                vistos_dom.add(clave)
-                domicilios.append(limpia[:240])
-
-    return {"telefonos": telefonos[:12], "domicilios": domicilios[:12]}
+    domicilio = extraer_campo(
+        texto, ["domicilio", "dirección", "direccion", "residencia", "lugar de residencia"]
+    )
+    return {
+        "telefono": validar_telefono(telefono),
+        "domicilio": domicilio
+    }
 
 async def obtener_todos_los_hilos(canal):
     encontrados = {}
@@ -248,7 +244,7 @@ async def leer_hilo(hilo):
     mensajes = []
     async for mensaje in hilo.history(limit=None, oldest_first=True):
         mensajes.append(mensaje)
-    return extraer_candidatos_de_mensajes(mensajes)
+    return extraer_contacto_de_mensajes(mensajes)
 
 async def actualizar_datos_empleados(interaction):
     if not tiene_permiso(interaction):
@@ -266,7 +262,7 @@ async def actualizar_datos_empleados(interaction):
             await responder_privado(interaction, "❌ El ID configurado no corresponde a un canal de texto.")
             return
 
-        # Solo consulta el listado de empleados. Esta versión NO modifica Google Sheets.
+        # Pide a Sheets el listado oficial de empleados activos.
         resultado = await ejecutar_google({"action": "listar"})
         if not isinstance(resultado, dict) or resultado.get("ok") is False:
             await responder_privado(interaction, "❌ No pude obtener los empleados activos de Google Sheets.")
@@ -280,25 +276,22 @@ async def actualizar_datos_empleados(interaction):
         hilos = await obtener_todos_los_hilos(canal)
         mapa_hilos = {}
         for hilo in hilos:
-            mapa_hilos.setdefault(normalizar(hilo.name), []).append(hilo)
+            clave = normalizar(hilo.name)
+            mapa_hilos.setdefault(clave, []).append(hilo)
 
-        sin_hilo, multiples, errores_acceso = [], [], []
-        informe = [
-            "INFORME DE REVISION DE CONTACTOS - KING AUTO SERVICE",
-            "Modo seguro: este informe NO modificó Google Sheets.",
-            "Los números y textos encontrados son candidatos; revisalos antes de cargarlos.",
-            "=" * 68,
-            ""
-        ]
-        procesados = 0
-        con_candidatos = 0
+        contactos = []
+        sin_hilo = []
+        multiples = []
+        sin_datos = []
+        errores_acceso = []
 
         for empleado in empleados:
             nombre = str(empleado.get("Nombre y apellido", "")).strip()
             if not nombre:
                 continue
+
             coincidencias = mapa_hilos.get(normalizar(nombre), [])
-            if not coincidencias:
+            if len(coincidencias) == 0:
                 sin_hilo.append(nombre)
                 continue
             if len(coincidencias) > 1:
@@ -308,53 +301,65 @@ async def actualizar_datos_empleados(interaction):
             hilo = coincidencias[0]
             try:
                 datos = await leer_hilo(hilo)
-                procesados += 1
-            except (discord.Forbidden, discord.HTTPException) as error:
-                print(f"No se pudo leer el hilo de {nombre}: {error}")
+            except discord.Forbidden:
+                errores_acceso.append(nombre)
+                continue
+            except discord.HTTPException as error:
+                print(f"Error leyendo hilo {hilo.id}: {error}")
                 errores_acceso.append(nombre)
                 continue
 
-            if datos["telefonos"] or datos["domicilios"]:
-                con_candidatos += 1
-            informe.append(f"EMPLEADO: {nombre}")
-            informe.append(f"HILO: {hilo.name} (ID {hilo.id})")
-            informe.append("Posibles teléfonos / líneas con números:")
-            if datos["telefonos"]:
-                informe.extend(f"  - {x}" for x in datos["telefonos"])
-            else:
-                informe.append("  - No se detectaron líneas con números de teléfono probables.")
-            informe.append("Posibles domicilios / líneas relacionadas:")
-            if datos["domicilios"]:
-                informe.extend(f"  - {x}" for x in datos["domicilios"])
-            else:
-                informe.append("  - No se detectaron líneas con indicios de domicilio.")
-            informe.extend(["-" * 68, ""])
+            if not datos["telefono"] and not datos["domicilio"]:
+                sin_datos.append(nombre)
+                continue
 
-        informe.append("RESUMEN")
-        informe.append(f"Empleados activos consultados: {len(empleados)}")
-        informe.append(f"Hilos encontrados y leídos: {procesados}")
-        informe.append(f"Empleados con posibles datos para revisar: {con_candidatos}")
-        if sin_hilo:
-            informe.append("Sin hilo coincidente: " + ", ".join(sin_hilo))
-        if multiples:
-            informe.append("Hilos duplicados (revisión manual): " + ", ".join(multiples))
-        if errores_acceso:
-            informe.append("Sin acceso/error de lectura: " + ", ".join(errores_acceso))
+            contactos.append({
+                "nombre": nombre,
+                "telefono": datos["telefono"],
+                "domicilio": datos["domicilio"]
+            })
 
-        archivo = discord.File(
-            io.BytesIO("\n".join(informe).encode("utf-8")),
-            filename="revision_contactos_king_auto.txt"
-        )
-        resumen = (
-            "📄 **Informe de revisión generado.**\n"
-            f"Empleados activos: **{len(empleados)}**\n"
-            f"Hilos leídos: **{procesados}**\n"
-            f"Con posibles datos para revisar: **{con_candidatos}**\n"
-            f"Sin hilo: **{len(sin_hilo)}** | Duplicados: **{len(multiples)}** | Errores de acceso: **{len(errores_acceso)}**\n\n"
-            "Adjunto tenés un archivo con los candidatos agrupados por empleado. "
-            "**No se guardó ni modificó ningún teléfono o domicilio en la planilla.**"
-        )
-        await interaction.followup.send(content=resumen, file=archivo, ephemeral=True)
+        if contactos:
+            guardado = await ejecutar_google({
+                "action": "actualizar_contactos",
+                "contactos": contactos
+            })
+        else:
+            guardado = {"ok": True, "resultado": {"actualizados": 0, "sin_cambios": 0}}
+
+        if not isinstance(guardado, dict) or guardado.get("ok") is False:
+            await responder_privado(
+                interaction,
+                "❌ Encontré datos en Discord, pero Google Sheets no pudo guardarlos: "
+                + obtener_mensaje(guardado)
+            )
+            return
+
+        resumen = guardado.get("resultado", {})
+        actualizados = resumen.get("actualizados", 0)
+        sin_cambios = resumen.get("sin_cambios", 0)
+
+        lineas = [
+            "## 📋 Actualización de teléfonos y domicilios",
+            f"**Empleados activos revisados:** {len(empleados)}",
+            f"**Hilos encontrados y procesados:** {len(empleados) - len(sin_hilo) - len(multiples)}",
+            f"**Filas con datos nuevos guardados:** {actualizados}",
+            f"**Sin cambios (ya tenían datos):** {sin_cambios}"
+        ]
+
+        def agregar_lista(titulo, lista):
+            if lista:
+                muestra = ", ".join(lista[:12])
+                if len(lista) > 12:
+                    muestra += f" y {len(lista) - 12} más"
+                lineas.append(f"**{titulo} ({len(lista)}):** {muestra}")
+
+        agregar_lista("Sin hilo coincidente", sin_hilo)
+        agregar_lista("Coincidencia duplicada; requiere revisión", multiples)
+        agregar_lista("Sin teléfono ni domicilio identificables", sin_datos)
+        agregar_lista("Sin acceso al hilo / error de lectura", errores_acceso)
+
+        await responder_privado(interaction, "\n".join(lineas)[:1950])
 
     except discord.Forbidden:
         await responder_privado(
@@ -363,7 +368,7 @@ async def actualizar_datos_empleados(interaction):
             "Comprobá permisos y que Contratabot sea miembro de esos hilos."
         )
     except Exception as error:
-        print(f"Error en informe de datos: {error}")
+        print(f"Error en actualización de datos: {error}")
         await responder_privado(interaction, "❌ Ocurrió un error. Revisá los registros de Railway.")
 
 # =====================================================
@@ -503,32 +508,43 @@ async def panel(interaction):
             return
 
     embed = discord.Embed(
-        title="KING AUTO SERVICE",
+        title="🔧 KING AUTO SERVICE | CONTRATABOT",
         description=(
-            "## Gestión de empleados\n\n"
-            "Utilizá los botones para administrar los empleados del taller.\n\n"
-            "➕ **Alta:** registrar un empleado nuevo.\n"
-            "➖ **Baja:** dar de baja un empleado.\n"
-            "✏️ **Modificar:** actualizar sus datos.\n"
-            "🔄 **Reincorporar:** reincorporar un empleado.\n"
-            "🔎 **Consultar:** consultar información.\n"
-            "📋 **Listado:** consultar empleados activos."
+            "**Sistema de gestión interna de empleados.**\n"
+            "Desde este panel podés administrar las altas, bajas, modificaciones, "
+            "reincorporaciones y consultas del personal del taller.\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "### 👥 GESTIÓN DE EMPLEADOS\n"
+            "Seleccioná una de las opciones para continuar."
         ),
-        color=discord.Color.red()
+        color=discord.Color.from_rgb(210, 18, 35)
     )
-    embed.set_footer(text="King Auto Service | Administración")
+    embed.set_footer(text="KING AUTO SERVICE · SISTEMA DE ADMINISTRACIÓN")
+    if os.path.isfile(BANNER_PATH):
+        embed.set_image(url=f"attachment://{BANNER_FILENAME}")
+    else:
+        print(f"No se encontró el banner del panel: {BANNER_PATH}")
     try:
         existente = None
         async for mensaje in canal.history(limit=100):
-            if mensaje.author == bot.user and mensaje.embeds and mensaje.embeds[0].title == "KING AUTO SERVICE":
+            if mensaje.author == bot.user and mensaje.embeds and mensaje.embeds[0].title in ("KING AUTO SERVICE", "🔧 KING AUTO SERVICE | CONTRATABOT"):
                 existente = mensaje
                 break
-        if existente:
-            await existente.edit(embed=embed, view=PanelView())
-            texto = "✅ El panel existente fue actualizado."
+        if os.path.isfile(BANNER_PATH):
+            archivo = discord.File(BANNER_PATH, filename=BANNER_FILENAME)
+            if existente:
+                await existente.edit(embed=embed, view=PanelView(), attachments=[archivo])
+                texto = "✅ El panel existente fue actualizado."
+            else:
+                await canal.send(embed=embed, view=PanelView(), file=archivo)
+                texto = "✅ El panel fue publicado correctamente."
         else:
-            await canal.send(embed=embed, view=PanelView())
-            texto = "✅ El panel fue publicado correctamente."
+            if existente:
+                await existente.edit(embed=embed, view=PanelView(), attachments=[])
+                texto = "⚠️ El panel se actualizó, pero no encontré el archivo del banner."
+            else:
+                await canal.send(embed=embed, view=PanelView())
+                texto = "⚠️ El panel se publicó sin banner porque falta el archivo de imagen."
         await responder_privado(interaction, texto)
     except Exception as error:
         print(f"Error publicando panel: {error}")
