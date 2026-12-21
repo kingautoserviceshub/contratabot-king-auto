@@ -510,41 +510,51 @@ async def panel(interaction):
     embed = discord.Embed(
         title="🔧 KING AUTO SERVICE | CONTRATABOT",
         description=(
-            "**Sistema de gestión interna de empleados.**\n"
-            "Desde este panel podés administrar las altas, bajas, modificaciones, "
-            "reincorporaciones y consultas del personal del taller.\n\n"
+            "# SISTEMA DE GESTIÓN DE EMPLEADOS\n"
+            "**Administrá el personal de King Auto Service desde un solo lugar.**\n\n"
+            "Gestioná altas, bajas, modificaciones, reincorporaciones y consultas "
+            "de manera rápida y sencilla.\n\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            "### 👥 GESTIÓN DE EMPLEADOS\n"
-            "Seleccioná una de las opciones para continuar."
+            "## 👥 GESTIÓN DE EMPLEADOS\n"
+            "**Seleccioná una opción para continuar.**"
         ),
         color=discord.Color.from_rgb(210, 18, 35)
     )
     embed.set_footer(text="KING AUTO SERVICE · SISTEMA DE ADMINISTRACIÓN")
-    if os.path.isfile(BANNER_PATH):
-        embed.set_image(url=f"attachment://{BANNER_FILENAME}")
-    else:
-        print(f"No se encontró el banner del panel: {BANNER_PATH}")
+
     try:
-        existente = None
+        panel_anterior = None
+        banner_anterior = None
         async for mensaje in canal.history(limit=100):
-            if mensaje.author == bot.user and mensaje.embeds and mensaje.embeds[0].title in ("KING AUTO SERVICE", "🔧 KING AUTO SERVICE | CONTRATABOT"):
-                existente = mensaje
+            if mensaje.author != bot.user:
+                continue
+            if mensaje.embeds and mensaje.embeds[0].title in (
+                "KING AUTO SERVICE", "🔧 KING AUTO SERVICE | CONTRATABOT"
+            ):
+                panel_anterior = mensaje
+            if any(adjunto.filename == BANNER_FILENAME for adjunto in mensaje.attachments):
+                banner_anterior = mensaje
+            if panel_anterior and banner_anterior:
                 break
+
         if os.path.isfile(BANNER_PATH):
-            archivo = discord.File(BANNER_PATH, filename=BANNER_FILENAME)
-            if existente:
-                await existente.edit(embed=embed, view=PanelView(), attachments=[archivo])
-                texto = "✅ El panel existente fue actualizado."
-            else:
-                await canal.send(embed=embed, view=PanelView(), file=archivo)
-                texto = "✅ El panel fue publicado correctamente."
+            # Discord muestra las imágenes de los embeds debajo del texto.
+            # Por eso el banner se publica como mensaje independiente arriba del panel.
+            if panel_anterior:
+                await panel_anterior.delete()
+            if banner_anterior:
+                await banner_anterior.delete()
+
+            await canal.send(file=discord.File(BANNER_PATH, filename=BANNER_FILENAME))
+            await canal.send(embed=embed, view=PanelView())
+            texto = "✅ Panel actualizado: banner arriba, descripción y botones debajo."
         else:
-            if existente:
-                await existente.edit(embed=embed, view=PanelView(), attachments=[])
-                texto = "⚠️ El panel se actualizó, pero no encontré el archivo del banner."
+            if panel_anterior:
+                await panel_anterior.edit(embed=embed, view=PanelView(), attachments=[])
             else:
                 await canal.send(embed=embed, view=PanelView())
-                texto = "⚠️ El panel se publicó sin banner porque falta el archivo de imagen."
+            texto = "⚠️ El panel se publicó sin banner porque no se encontró el archivo kas_banner.png."
+
         await responder_privado(interaction, texto)
     except Exception as error:
         print(f"Error publicando panel: {error}")
