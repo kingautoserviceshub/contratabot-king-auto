@@ -394,7 +394,11 @@ class AltaModal(discord.ui.Modal, title="Registrar empleado"):
         })
 
 class BajaModal(discord.ui.Modal, title="Dar de baja empleado"):
-    hash = discord.ui.TextInput(label="Hash del empleado", placeholder="Ingrese el Hash", max_length=50)
+    hash = discord.ui.TextInput(
+        label="Hash o nombre completo",
+        placeholder="Ingrese el Hash o nombre y apellido",
+        max_length=100
+    )
     async def on_submit(self, interaction):
         await responder_google(interaction, {"action": "baja", "hash": self.hash.value.strip()})
 
@@ -421,7 +425,11 @@ class ReincorporarModal(discord.ui.Modal, title="Reincorporar empleado"):
         await responder_google(interaction, {"action": "reincorporar", "hash": self.hash.value.strip()})
 
 class ConsultarModal(discord.ui.Modal, title="Consultar empleado"):
-    hash = discord.ui.TextInput(label="Hash del empleado", placeholder="Ingrese el Hash", max_length=50)
+    hash = discord.ui.TextInput(
+        label="Hash o nombre completo",
+        placeholder="Ingrese el Hash o nombre y apellido",
+        max_length=100
+    )
     async def on_submit(self, interaction):
         await responder_google(interaction, {"action": "consultar", "hash": self.hash.value.strip()})
 
